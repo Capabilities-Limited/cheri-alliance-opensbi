@@ -39,7 +39,9 @@ SECTIONS
 
 	/* Place the payload beyond the entire protected region. */
 	. = _fw_pmp_end;
+#ifdef FW_PAYLOAD_ALIGN
 	. = ALIGN(FW_PAYLOAD_ALIGN);
+#endif
 
 	.payload :
 	{
