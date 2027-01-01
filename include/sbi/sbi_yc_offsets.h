@@ -41,7 +41,17 @@
 #define YC_COMP_ENTRY_STRIDE		__SIZEOF_POINTER__
 #define YC_COMP_ENTRY_ALIGN		__SIZEOF_POINTER__
 
-#define YC_OPENSBI_CONTEXT_FP_BASE	(21 * __SIZEOF_POINTER__)
+/*
+ * Capability CSRs the supervisor can see, saved on entry to a compartment and
+ * restored on every exit, after the 21 slots of current_compartment and regs.
+ */
+#define YC_OPENSBI_CONTEXT_DDC		(21 * __SIZEOF_POINTER__)
+#define YC_OPENSBI_CONTEXT_MTIDC	(22 * __SIZEOF_POINTER__)
+#define YC_OPENSBI_CONTEXT_STIDC	(23 * __SIZEOF_POINTER__)
+#define YC_OPENSBI_CONTEXT_UTIDC	(24 * __SIZEOF_POINTER__)
+#define YC_OPENSBI_CONTEXT_REGS_END	(25 * __SIZEOF_POINTER__)
+
+#define YC_OPENSBI_CONTEXT_FP_BASE	YC_OPENSBI_CONTEXT_REGS_END
 #define YC_OPENSBI_CONTEXT_FCSR		(YC_OPENSBI_CONTEXT_FP_BASE + 32 * 8)
 #define YC_OPENSBI_CONTEXT_SIZE		(YC_OPENSBI_CONTEXT_FCSR + 8)
 

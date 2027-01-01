@@ -157,6 +157,16 @@ fw_next_arg1:
 	REG_S	t1, (19*SZREG)(t0)
 	csrr	t1, mepc
 	REG_S	t1, (20*SZREG)(t0)
+
+	/* Capability CSRs the supervisor can see; restored on every exit. */
+	csrr	t1, ddc
+	REG_S	t1, YC_OPENSBI_CONTEXT_DDC(t0)
+	csrr	t1, mtidc
+	REG_S	t1, YC_OPENSBI_CONTEXT_MTIDC(t0)
+	csrr	t1, stidc
+	REG_S	t1, YC_OPENSBI_CONTEXT_STIDC(t0)
+	csrr	t1, utidc
+	REG_S	t1, YC_OPENSBI_CONTEXT_UTIDC(t0)
 	OPENSBI_YC_SAVE_FP
 .endm
 
@@ -241,6 +251,16 @@ fw_next_arg1:
 	csrw	mstatus, t1
 	REG_L	t1, (20*SZREG)(t0)
 	csrw	mepc, t1
+
+	/* Restore the capability CSRs cleared for the compartment. */
+	REG_L	t1, YC_OPENSBI_CONTEXT_DDC(t0)
+	csrw	ddc, t1
+	REG_L	t1, YC_OPENSBI_CONTEXT_MTIDC(t0)
+	csrw	mtidc, t1
+	REG_L	t1, YC_OPENSBI_CONTEXT_STIDC(t0)
+	csrw	stidc, t1
+	REG_L	t1, YC_OPENSBI_CONTEXT_UTIDC(t0)
+	csrw	utidc, t1
 .endm
 
 .macro	YC_COMPARTMENT_SAVE_REGS
@@ -298,10 +318,14 @@ fw_next_arg1:
 	.type  compartment_enter, @function
 compartment_enter:
 	OPENSBI_YC_SAVE_CONTEXT
-	/* Make sure DDC is cleared here; we do not need full register clearing since
-	 * YC_COMPARTMENT_LOAD_REGS will reload all registers anyway.
+	/* Make sure DDC and the thread-ID CSRs, which the compartment can read
+	 * without ASR, are cleared here; we do not need full register clearing
+	 * since YC_COMPARTMENT_LOAD_REGS will reload all registers anyway.
 	 */
 	csrw	ddc, zero
+	csrw	mtidc, zero
+	csrw	stidc, zero
+	csrw	utidc, zero
 	YC_COMPARTMENT_LOAD_REGS
 	mret
 

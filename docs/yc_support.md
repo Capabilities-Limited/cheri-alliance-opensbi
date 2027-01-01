@@ -182,8 +182,10 @@ Execution Mechanism
 ### Context switch (compartment_enter, assembly)
 
 Saves OpenSBI's callee-saved registers and M-mode CSRs into `ycntxt` (recording
-`current_compartment`), clears **DDC** (`csrw ddc, zero`) so that no ambient
-data authority is inherited, loads the compartment's GPRs, `mepc`, `mtvec`,
+`current_compartment`), together with **DDC** and the thread-ID CSRs `mtidc`,
+`stidc` and `utidc`, which hold the caller's capabilities. It clears all four, so
+that no ambient data authority is inherited and no capability can be read from a
+thread-ID CSR, which needs no ASR to read. It then loads the compartment's GPRs, `mepc`, `mtvec`,
 `mstatus` and FP file from its record, and `mret`s into the compartment at
 `pcc`. On a fresh ENTER the record was just zeroed, so no firmware register
 state leaks in, and with `DDC` cleared the compartment cannot reach memory
@@ -194,15 +196,17 @@ addressing mode.
 
 Reached when the compartment returns through its sealed return sentry. Flushes
 the instruction cache, zeroes **DDC**, clears `x1`-`x31`, the FP file and (when
-built) the vector file, restores OpenSBI's context, sets `a0` to `0`, and
-returns to `sbi_yc_enter`. No compartment register state leaks out.
+built) the vector file, restores OpenSBI's context, including the caller's
+**DDC** and thread-ID CSRs, sets `a0` to `0`, and returns to `sbi_yc_enter`. No
+compartment register state leaks out.
 
 ### Timeout or fault (compartment_trap, assembly)
 
 Any trap taken while the compartment runs vectors to the compartment trap
 handler. It restores OpenSBI's scratch, recovers `current_compartment`, saves
 the compartment's live register state back into its record, sanitises the
-registers and **DDC**, restores OpenSBI's context, and returns
+registers and **DDC**, restores OpenSBI's context, including the caller's **DDC**
+and thread-ID CSRs, and returns
 **SBI_ERR_TIMEOUT** when the cause is the machine timer interrupt (suspend) or
 **SBI_ERR_FAILED** otherwise (fault).
 
@@ -229,13 +233,14 @@ holds. Because
 * it holds no authority beyond its image and the two buffers (`DDC` is cleared
   and the buffers are narrowed from the slot-bounded `buf`),
 * it cannot fabricate authority (CHERI capability monotonicity), and
-* it cannot read authority out of a CSR (ASR is stripped, so a CSR access
-  traps),
+* it cannot read authority out of a CSR: ASR is stripped, so access to the
+  privileged CSRs traps, and the thread-ID CSRs `mtidc`, `stidc` and `utidc`,
+  which can be read without ASR, are cleared at entry,
 
 its reachable set is confined to its image and the two shared buffers.
 Isolation rests wholly on CHERI, not on privilege level: a compartment runs with
-`MPP` = M, but privileged non-CSR instructions are benign, while CSR access and
-`mret` require ASR and therefore trap.
+`MPP` = M, but privileged non-CSR instructions are benign, while access to the
+privileged CSRs and `mret` require ASR and therefore trap.
 
 The per-id atomic `hartid` claim keeps the global **compartment_t** array safe
 when several harts call YC: at most one hart owns an id at a time, so two harts

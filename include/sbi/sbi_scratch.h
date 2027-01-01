@@ -62,7 +62,7 @@
 #else
 #define SBI_SCRATCH_EXTRA_SPACE_OFFSET		\
 	YC_COMP_ALIGN_UP(SBI_SCRATCH_YC_CONTEXT_OFFSET + \
-			 21 * __SIZEOF_POINTER__, __SIZEOF_POINTER__)
+			 YC_OPENSBI_CONTEXT_REGS_END, __SIZEOF_POINTER__)
 #endif
 #else
 /** Offset of extra space in sbi_scratch */
@@ -93,6 +93,11 @@
 struct sbi_yc_opensbi_context {
 	uintptr_t current_compartment;
 	uintptr_t regs[20];
+	/* Capability CSRs the supervisor can see, restored on every exit */
+	uintptr_t ddc;
+	uintptr_t mtidc;
+	uintptr_t stidc;
+	uintptr_t utidc;
 #if defined(CONFIG_SBI_YC_SUPPORT_FPU)
 	unsigned long fpr[32];
 	unsigned long fcsr;
@@ -166,6 +171,10 @@ assert_member_offset(struct sbi_scratch, hartindex, SBI_SCRATCH_HARTINDEX_OFFSET
 
 #if defined(CONFIG_SBI_ECALL_YC)
 assert_member_offset(struct sbi_scratch, ycntxt, SBI_SCRATCH_YC_CONTEXT_OFFSET);
+assert_member_offset(struct sbi_yc_opensbi_context, ddc, YC_OPENSBI_CONTEXT_DDC);
+assert_member_offset(struct sbi_yc_opensbi_context, mtidc, YC_OPENSBI_CONTEXT_MTIDC);
+assert_member_offset(struct sbi_yc_opensbi_context, stidc, YC_OPENSBI_CONTEXT_STIDC);
+assert_member_offset(struct sbi_yc_opensbi_context, utidc, YC_OPENSBI_CONTEXT_UTIDC);
 #if defined(CONFIG_SBI_YC_SUPPORT_FPU)
 assert_member_offset(struct sbi_yc_opensbi_context, fpr, YC_OPENSBI_CONTEXT_FP_BASE);
 assert_member_offset(struct sbi_yc_opensbi_context, fcsr, YC_OPENSBI_CONTEXT_FCSR);
