@@ -38,6 +38,14 @@
 #include <sbi/sbi_timer.h>
 #include <sbi/riscv_cheri.h>
 
+/*
+ * Permissions of the shared buffer slot, from which both buffer capabilities
+ * are derived: data only, without execute and without the capability
+ * permission, so that no valid capability crosses the buffers in either
+ * direction.
+ */
+#define YC_BUFFER_PERMS (CHERI_PERM_DATA & ~CHERI_PERM_CAP)
+
 compartment_t compartments[YC_MAX_COMPARTMENTS] = {
 	[0] = { .hartid = -1 },
 	[1] = { .hartid = -1 },
@@ -124,7 +132,7 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 		compartments[id].buf = __builtin_cheri_bounds_set(
 			compartments[id].buf, CONFIG_YC_BUFFER0_SIZE);
 		compartments[id].buf = __builtin_cheri_perms_and(
-			compartments[id].buf, CHERI_PERM_DATA);
+			compartments[id].buf, YC_BUFFER_PERMS);
 		compartments[id].buf =
 			__builtin_cheri_flags_set(compartments[id].buf, 0);
 	} else if (id == 1) {
@@ -152,7 +160,7 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 		compartments[id].buf = __builtin_cheri_bounds_set(
 			compartments[id].buf, CONFIG_YC_BUFFER1_SIZE);
 		compartments[id].buf = __builtin_cheri_perms_and(
-			compartments[id].buf, CHERI_PERM_DATA);
+			compartments[id].buf, YC_BUFFER_PERMS);
 		compartments[id].buf =
 			__builtin_cheri_flags_set(compartments[id].buf, 0);
 	} else {

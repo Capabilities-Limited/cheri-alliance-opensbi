@@ -89,8 +89,8 @@ built afresh by each ENTER, saved into by the trap path, and reused by RESUME:
 
 * **pcc** - sealed entry code capability, bounded to the compartment image, with
   the ASR permission (**CHERI_PERM_SYSTEM_REGS**) stripped
-* **buf** - capability over the compartment's shared region; the basis for the
-  per-call buffer capabilities
+* **buf** - capability over the compartment's shared region, without execute
+  or the capability permission; the basis for the per-call buffer capabilities
 * **mtvec** - capability to the compartment trap handler, installed as the
   compartment's trap vector
 * **gprs[32]** - saved integer registers. `ra` (x1) is a sealed sentry to the
@@ -168,8 +168,9 @@ Execution Mechanism
 4. Build `pcc`: take the firmware's root capability, set its address to the
    compartment entry point, bound it to that symbol, strip ASR, select
    capability mode, and seal it as an entry capability.
-5. Build `buf` over the configured shared region with data (non-executable)
-   permissions.
+5. Build `buf` over the configured shared region with data permissions: no
+   execute, and no capability permission, so that no valid capability crosses
+   the buffers in either direction.
 6. Build the trap-vector capability, the sealed return sentry in `ra`, and the
    two buffer capabilities from `buf`: the input `a0` narrowed to read-only and
    the output `a1` narrowed to write-only.
@@ -231,7 +232,9 @@ compartment's reachable memory is the transitive closure of the capabilities it
 holds. Because
 
 * it holds no authority beyond its image and the two buffers (`DDC` is cleared
-  and the buffers are narrowed from the slot-bounded `buf`),
+  and the buffers are narrowed from the slot-bounded `buf`), and the buffers
+  carry data only: without the capability permission, a capability loaded
+  through the input buffer or stored through the output buffer loses its tag,
 * it cannot fabricate authority (CHERI capability monotonicity), and
 * it cannot read authority out of a CSR: ASR is stripped, so access to the
   privileged CSRs traps, and the thread-ID CSRs `mtidc`, `stidc` and `utidc`,
