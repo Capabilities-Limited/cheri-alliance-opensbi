@@ -99,6 +99,9 @@ extern unsigned long compartment0_enter(uintptr_t input_buffer,
 extern unsigned long compartment1_enter(uintptr_t input_buffer,
 					uintptr_t output_buffer);
 extern unsigned long compartment_trap(void);
+/* Each compartment's private data region (fw_compartment.S) */
+extern char compartment0_data[];
+extern char compartment1_data[];
 extern unsigned long compartment_return(void);
 
 unsigned long sbi_yc_enter(unsigned long cid, unsigned long timeout,

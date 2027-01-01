@@ -408,3 +408,24 @@ compartment1_enter:
 	.balign 1024*1024
 compartment1_end:
 	.size compartment1_enter, . - compartment1_enter
+
+/*
+ * Each compartment's private data region: its stack and writable data. ENTER
+ * zeroes it. It lies inside the firmware's M-mode PMP region, so the supervisor
+ * cannot reach it, and is aligned to its size so that its bounds are exact.
+ */
+.macro	YC_DATA_REGION name, size
+	.if (\size) & ((\size) - 1)
+	.error "YC compartment data region size is not a power of two"
+	.endif
+	.globl \name
+	.type  \name, @object
+	.balign \size
+\name:
+	.space \size
+	.size \name, . - \name
+.endm
+
+	.section .compartment_data, "aw", %nobits
+	YC_DATA_REGION compartment0_data, CONFIG_YC_DATA0_SIZE
+	YC_DATA_REGION compartment1_data, CONFIG_YC_DATA1_SIZE

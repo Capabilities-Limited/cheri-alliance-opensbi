@@ -12,8 +12,8 @@ compartment 0 and another in compartment 1) where the firmware confines each
 payload to its own code and data and a pair of shared buffers, and nothing else.
 
 The isolation goal is: while a compartment runs, it can reach only its own
-code/data image and the two shared buffers it is given, and nothing of the
-firmware or of any other compartment.
+code image (read-only), its private data region, and the two shared buffers
+it is given, and nothing of the firmware or of any other compartment.
 
 Security Model
 --------------
@@ -90,14 +90,16 @@ Each compartment has a **compartment_t** record (a global array indexed by id),
 built afresh by each ENTER, saved into by the trap path, and reused by RESUME:
 
 * **pcc** - sealed entry code capability, bounded to the compartment image, with
-  the ASR permission (**CHERI_PERM_SYSTEM_REGS**) stripped
+  the ASR permission (**CHERI_PERM_SYSTEM_REGS**) and the write permission
+  stripped, so the image is read-only
 * **buf** - capability over the compartment's shared region, without execute
   or the capability permission; the basis for the per-call buffer capabilities
 * **mtvec** - capability to the compartment trap handler, installed as the
   compartment's trap vector
 * **gprs[32]** - saved integer registers. `ra` (x1) is a sealed sentry to the
-  return path, `a0` (x10) is the read-only input-buffer capability, and `a1`
-  (x11) is the write-only output-buffer capability
+  return path, `a0` (x10) is the read-only input-buffer capability, `a1`
+  (x11) is the write-only output-buffer capability, and `a2` (x12) and `sp`
+  (x2) are the data-region capability at its base and at its top
 * **entries[4]** - per-entry code pointers, reserved for future multi-entry
   models (`mepc` is loaded from `pcc`)
 * **mstatus** - `MPP` = M, `MIE`/`MPIE` cleared (`MPIE` set when a timeout is
@@ -173,19 +175,23 @@ Execution Mechanism
    which keeps the global array safe under concurrent entry.
 3. Zero the **compartment_t** and restore the owning `hartid`.
 4. Build `pcc`: take the firmware's root capability, set its address to the
-   compartment entry point, bound it to that symbol, strip ASR, select
-   capability mode, and seal it as an entry capability.
+   compartment entry point, bound it to that symbol, strip ASR and write,
+   select capability mode, and seal it as an entry capability.
 5. Build `buf` over the configured shared region with data permissions: no
    execute, and no capability permission, so that no valid capability crosses
    the buffers in either direction.
 6. Build the trap-vector capability, the sealed return sentry in `ra`, and the
    two buffer capabilities from `buf`: the input `a0` narrowed to read-only and
    the output `a1` narrowed to write-only.
-7. Read `mstatus`; set `MPP` = M, clear `MIE`/`MPIE`, and set `FS`/`VS` per the
+7. Zero the compartment's private data region and give it the region: `a2`
+   holds a capability for the whole region (read, write and capabilities; no
+   execute, no ASR) at its base, and `sp` the same capability at its top, for a
+   downward-growing stack.
+8. Read `mstatus`; set `MPP` = M, clear `MIE`/`MPIE`, and set `FS`/`VS` per the
    build configuration.
-8. If a timeout was requested, arm the timer and set `MPIE` so the timer
+9. If a timeout was requested, arm the timer and set `MPIE` so the timer
    interrupt can fire inside the compartment.
-9. Call `compartment_enter()`. On a clean return, release the id.
+10. Call `compartment_enter()`. On a clean return, release the id.
 
 ### Context switch (compartment_enter, assembly)
 
@@ -232,15 +238,16 @@ Isolation Argument
 ------------------
 
 A compartment runs at M-mode but in capability (purecap) mode with: `PCC`
-bounded to its image and lacking ASR; `DDC` zero; `ra` a sealed sentry; a
+bounded to its image and lacking ASR and write; a capability for its private
+data region in `a2` and `sp`; `DDC` zero; `ra` a sealed sentry; a
 read-only input capability and a write-only output capability, each confined to
 the compartment's shared slot; and every other integer register and the whole
 FP file zero. In CHERI every memory access is authorised by a capability, so a
 compartment's reachable memory is the transitive closure of the capabilities it
 holds. Because
 
-* it holds no authority beyond its image and the two buffers (`DDC` is cleared
-  and the buffers are narrowed from the slot-bounded `buf`), and the buffers
+* it holds no authority beyond its image, its data region and the two buffers
+  (`DDC` is cleared and the buffers are narrowed from the slot-bounded `buf`), and the buffers
   carry data only: without the capability permission, a capability loaded
   through the input buffer or stored through the output buffer loses its tag,
 * it cannot fabricate authority (CHERI capability monotonicity), and
@@ -248,7 +255,9 @@ holds. Because
   privileged CSRs traps, and the thread-ID CSRs `mtidc`, `stidc` and `utidc`,
   which can be read without ASR, are cleared at entry,
 
-its reachable set is confined to its image and the two shared buffers.
+its reachable set is confined to its image, its data region and the two
+shared buffers. Its image is read-only and its data region is zeroed by every
+ENTER, so nothing from one run reaches the next, except through RESUME.
 Isolation rests wholly on CHERI, not on privilege level: a compartment runs with
 `MPP` = M, but privileged non-CSR instructions are benign, while access to the
 privileged CSRs and `mret` require ASR and therefore trap.
@@ -301,6 +310,11 @@ Configuration Options
   **CONFIG_YC_BUFFER1_ADDRESS** / **CONFIG_YC_BUFFER1_SIZE** - the two shared
   regions. They default to `0xa0000000` and the following 256 KiB region, 256
   KiB each.
+* **CONFIG_YC_DATA0_SIZE** and **CONFIG_YC_DATA1_SIZE** - each compartment's
+  private data region, a power of two (default 256 KiB each). The regions lie
+  inside the firmware's M-mode PMP region; OpenSBI's scratch space and heap
+  follow them, so larger regions move those up and enlarge the protected
+  region. A payload learns its region's size from the bounds of `a2`.
 
 The compartment payloads are embedded at build time by pointing
 **FW_COMPARTMENT0_PATH** and **FW_COMPARTMENT1_PATH** at the payload binaries

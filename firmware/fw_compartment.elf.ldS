@@ -20,6 +20,12 @@ SECTIONS
 		*(.compartments)
 		PROVIDE(_compartments_end = .);
 	}
+
+	/* Compartment data regions: reserved, not loaded, zeroed by ENTER. */
+	.compartment_data (NOLOAD) :
+	{
+		*(.compartment_data)
+	}
 	_fw_end = .;
 
 	/* Smallest power of two covering the firmware's size. */

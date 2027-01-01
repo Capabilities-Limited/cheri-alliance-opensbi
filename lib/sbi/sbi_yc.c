@@ -46,6 +46,19 @@
  */
 #define YC_BUFFER_PERMS (CHERI_PERM_DATA & ~CHERI_PERM_CAP)
 
+/*
+ * Permissions of a compartment's PCC: no access to system registers, and no
+ * write, so that its image is read-only and cannot carry state from one ENTER
+ * to the next.  Its writable memory is its data region.
+ */
+#define YC_PCC_PERMS (~(CHERI_PERM_SYSTEM_REGS | CHERI_PERM_WRITE))
+
+/*
+ * Permissions of a compartment's data region: data, including capabilities
+ * (a purecap stack holds them), without execute or access to system registers.
+ */
+#define YC_DATA_PERMS (CHERI_PERM_DATA & ~CHERI_PERM_SYSTEM_REGS)
+
 compartment_t compartments[YC_MAX_COMPARTMENTS] = {
 	[0] = { .hartid = -1 },
 	[1] = { .hartid = -1 },
@@ -81,6 +94,32 @@ unsigned long __attribute__((weak))
 compartment_enter(compartment_t *compartment)
 {
 	return SBI_ENOTSUPP;
+}
+
+/* Empty data regions for firmware without fw_compartment.S. */
+char __attribute__((weak)) compartment0_data[0];
+char __attribute__((weak)) compartment1_data[0];
+
+/*
+ * Zero a compartment's data region and give it the region: a2 holds a
+ * capability for the whole region at its base, and sp the same capability at
+ * its top, for a downward-growing stack.  The region's size is the bounds of
+ * its symbol, which fw_compartment.S sets with .size.
+ */
+static void yc_give_data_region(unsigned long id, char *region)
+{
+	unsigned long base = (unsigned long)region;
+	unsigned long len = __builtin_cheri_length_get(region);
+	uintptr_t cap = (uintptr_t)cheri_infinite_cap;
+
+	sbi_memset(region, 0, len);
+
+	cap = __builtin_cheri_address_set(cap, base);
+	cap = __builtin_cheri_bounds_set_exact(cap, len);
+	cap = __builtin_cheri_perms_and(cap, YC_DATA_PERMS);
+	cap = __builtin_cheri_flags_set(cap, 0);
+	compartments[id].gprs[12] = cap;
+	compartments[id].gprs[2] = __builtin_cheri_address_set(cap, base + len);
 }
 
 unsigned long __attribute__((weak)) compartment_trap(void)
@@ -146,7 +185,7 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 			compartments[id].pcc,
 			__builtin_cheri_length_get(compartment0_enter));
 		compartments[id].pcc = __builtin_cheri_perms_and(
-			compartments[id].pcc, ~CHERI_PERM_SYSTEM_REGS);
+			compartments[id].pcc, YC_PCC_PERMS);
 		compartments[id].pcc =
 			__builtin_cheri_flags_set(compartments[id].pcc, 0);
 		compartments[id].pcc =
@@ -174,7 +213,7 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 			compartments[id].pcc,
 			__builtin_cheri_length_get(compartment1_enter));
 		compartments[id].pcc = __builtin_cheri_perms_and(
-			compartments[id].pcc, ~CHERI_PERM_SYSTEM_REGS);
+			compartments[id].pcc, YC_PCC_PERMS);
 		compartments[id].pcc =
 			__builtin_cheri_flags_set(compartments[id].pcc, 0);
 		compartments[id].pcc =
@@ -223,6 +262,8 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 	/* Write-only output buffer */
 	compartments[id].gprs[11] = __builtin_cheri_perms_and(
 		compartments[id].gprs[11], ~CHERI_PERM_READ);
+
+	yc_give_data_region(id, id == 0 ? compartment0_data : compartment1_data);
 
 	asm volatile("csrr %0, mstatus" : "=r"(compartments[id].mstatus)::);
 	compartments[id].mstatus |= MSTATUS_MPP;

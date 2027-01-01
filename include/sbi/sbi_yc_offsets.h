@@ -38,6 +38,20 @@
  * (.S). Include the project's configuration before this header. They assume
  * the normal, unpacked RISC-V ABI layout, with no explicit over-alignment.
  */
+/*
+ * Size in bytes of each compartment's private data region (its stack and
+ * writable data, reset by ENTER).  Each must be a power of two: the region is
+ * aligned to its size so that the bounds of its capability are exact.  Larger
+ * regions move OpenSBI's scratch space and heap, which follow them, upwards;
+ * keep the firmware below the S-mode payload.
+ */
+#ifndef CONFIG_YC_DATA0_SIZE
+#define CONFIG_YC_DATA0_SIZE		0x40000 /* 256 KiB */
+#endif
+#ifndef CONFIG_YC_DATA1_SIZE
+#define CONFIG_YC_DATA1_SIZE		0x40000 /* 256 KiB */
+#endif
+
 #define YC_COMP_ENTRY_STRIDE		__SIZEOF_POINTER__
 #define YC_COMP_ENTRY_ALIGN		__SIZEOF_POINTER__
 
