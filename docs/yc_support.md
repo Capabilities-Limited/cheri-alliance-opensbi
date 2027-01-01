@@ -50,7 +50,8 @@ ENTER takes a packed compartment/entry id, a timeout, and the two shared
 buffers:
 ```
 a7 = 0x08FFFFFF (extid), a6 = 0x1 (funcid)
-a0 = compartment/entry id:  id = a0 & 0xff,  entry = (a0 >> 8) & 0xff
+a0 = compartment/entry id:  id = a0 & 0xff,  entry = (a0 >> 8) & 0xff,
+     reset = a0 & SBI_EXT_YC_ENTER_RESET (bit 16)
 a1 = timeout in time-CSR ticks (0 = no timeout)
 a2 = pa0, a3 = size0    (first shared buffer, used as the input buffer)
 a4 = pa1, a5 = size1    (second shared buffer, used as the output buffer)
@@ -74,8 +75,9 @@ The return follows the standard **struct sbiret**:
   suspended and may be resumed.
 * **error** = **SBI_ERR_FAILED** (`-1`) - the compartment took a fault.
 * **error** = **SBI_ERR_ALREADY_STARTED** (`-7`) - the call was rejected before
-  the compartment ran: an ENTER whose id is already owned by a hart, or a RESUME
-  from a hart that does not own the suspended compartment.
+  the compartment ran: an ENTER whose id is already owned by a hart (unless it
+  is the calling hart and the reset flag is set), or a RESUME of a compartment
+  that is not suspended or that the calling hart does not own.
 * **value** is `0`. The compartment's own status word is not propagated; a
   payload conveys its application-level result in the output buffer.
 
@@ -133,25 +135,28 @@ Compartment Lifecycle
                                           |  fault (keep pin)
                                           v
                                        FAULTED
-          terminal: ENTER -> SBI_ERR_ALREADY_STARTED until a future
-                    STOP/DISABLE reclaims the id
+          RESUME -> SBI_ERR_ALREADY_STARTED; ENTER -> SBI_ERR_ALREADY_STARTED
+          unless the owning hart sets the reset flag
+
+   SUSPENDED or FAULTED --ENTER(id | RESET, bufs, timeout), owning hart-->
+          RUNNING afresh: record zeroed and rebuilt, as on a fresh ENTER
 ```
 
-OpenSBI tracks one explicit per-compartment state: the `hartid` owner word.
-`hartid == -1` is idle; any owning index means the id is held (running,
-suspended, or faulted) by that hart.
+OpenSBI tracks two per-compartment states: the `hartid` owner word, and how an
+owned compartment last exited.  `hartid == -1` is idle; any owning index means
+the id is held (running, suspended, or faulted) by that hart, and the exit
+record says whether a held compartment is suspended or faulted.
 
 * ENTER atomically claims an idle id (sets `hartid` from `-1` to the current
   hart index) and runs the compartment.
 * A clean return releases the id (`hartid` back to `-1`).
 * A timeout keeps the id pinned and suspends the compartment; only the owning
   hart may RESUME it.
-* A fault keeps the id pinned in a terminal state; a bare ENTER will not reuse
-  it and returns **SBI_ERR_ALREADY_STARTED**. Reclaiming such a slot is reserved
-  for a future STOP/DISABLE path.
-
-The finer running-versus-suspended distinction otherwise lives in the saved
-**compartment_t** and in the supervisor driver's bookkeeping.
+* A fault keeps the id pinned and the compartment faulted: RESUME refuses it,
+  and a bare ENTER returns **SBI_ERR_ALREADY_STARTED**.
+* ENTER with the reset flag, from the owning hart, starts a suspended or
+  faulted compartment afresh: its record is zeroed and rebuilt as on a fresh
+  ENTER, and its previous state is discarded.
 
 Execution Mechanism
 -------------------
@@ -162,8 +167,10 @@ Execution Mechanism
    **SBI_ERR_INVALID_PARAM**.
 2. Atomically claim the id: compare-exchange `hartid` from `-1` to the current
    hart index (acquire ordering). If the id is already owned, return
-   **SBI_ERR_ALREADY_STARTED** without touching the record. Only the winning
-   hart proceeds, which keeps the global array safe under concurrent entry.
+   **SBI_ERR_ALREADY_STARTED** without touching the record, unless the owner is
+   the calling hart and the reset flag is set: the compartment is then
+   suspended or faulted, and is started afresh. Only the owning hart proceeds,
+   which keeps the global array safe under concurrent entry.
 3. Zero the **compartment_t** and restore the owning `hartid`.
 4. Build `pcc`: take the firmware's root capability, set its address to the
    compartment entry point, bound it to that symbol, strip ASR, select
@@ -214,8 +221,9 @@ and thread-ID CSRs, and returns
 ### RESUME (sbi_yc_resume)
 
 Validates `id` and `entry`, then checks that the compartment is owned by the
-current hart (otherwise **SBI_ERR_ALREADY_STARTED**), so a compartment is only
-resumed on the hart that entered it. It re-arms `MPP`/`MIE`/`MPIE` and the timer
+current hart and was suspended by a timeout (otherwise
+**SBI_ERR_ALREADY_STARTED**), so a compartment is only resumed on the hart that
+entered it, and a faulted compartment is never continued. It re-arms `MPP`/`MIE`/`MPIE` and the timer
 and calls `compartment_enter()` on the saved record, whose `mepc` points at the
 interrupted instruction; it rebuilds no capability. A clean return releases the
 id.
@@ -304,8 +312,8 @@ Current Limitations
 * YC is validated for a single hart entering compartments; concurrent multi-hart
   execution is guarded but not a supported configuration (see Concurrency and
   Interrupts).
-* A faulted compartment id stays pinned until a future STOP/DISABLE path can
-  reclaim it; a bare ENTER cannot reuse it.
+* A suspended or faulted compartment is reclaimed only by its owning hart, with
+  ENTER's reset flag; STOP and DISABLE are not implemented.
 * The compartment timeout reuses the supervisor timer and is not restored on
   exit, and an inter-processor interrupt ends a running compartment (see
   Concurrency and Interrupts).

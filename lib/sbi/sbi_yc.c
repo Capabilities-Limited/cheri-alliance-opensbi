@@ -52,6 +52,27 @@ compartment_t compartments[YC_MAX_COMPARTMENTS] = {
 };
 
 /*
+ * How each owned compartment last exited, which the hartid owner word alone
+ * does not record: a timeout leaves it suspended and resumable, a fault leaves
+ * it faulted.  Written only by the hart that owns the compartment.
+ */
+enum yc_state { YC_STATE_IDLE = 0, YC_STATE_SUSPENDED, YC_STATE_FAULTED };
+static enum yc_state yc_state[YC_MAX_COMPARTMENTS];
+
+/* Record how a compartment exited; a clean return releases it. */
+static void yc_exited(unsigned long id, long ret)
+{
+	if (ret == SBI_OK) {
+		yc_state[id] = YC_STATE_IDLE;
+		__atomic_store_n(&compartments[id].hartid, -1, __ATOMIC_RELEASE);
+	} else if (ret == SBI_ETIMEDOUT) {
+		yc_state[id] = YC_STATE_SUSPENDED;
+	} else {
+		yc_state[id] = YC_STATE_FAULTED;
+	}
+}
+
+/*
  * Fallbacks for firmware that links this file but not fw_compartment.S (where
  * the real definitions live: compartment_enter/return/trap, and the incbin'd
  * compartment0/1_enter).  Defined weak here, once, rather than in the header.
@@ -90,6 +111,7 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 {
 	unsigned long ret = 0;
 	unsigned long eid = (id >> 8) & 0xff;
+	bool reset = id & SBI_EXT_YC_ENTER_RESET;
 	long expected_hart_init = -1;
 	id &= 0xff;
 
@@ -99,8 +121,15 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 	if (!__atomic_compare_exchange_n(&compartments[id].hartid,
 					 &expected_hart_init,
 					 current_hartindex(), false,
-					 __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
-		return SBI_EALREADY_STARTED;
+					 __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+		/*
+		 * The compartment is owned: expected_hart_init now holds the
+		 * owner.  Only its owner may reset it, and only on request; the
+		 * owner cannot be running it while it is in this call.
+		 */
+		if (!reset || expected_hart_init != (long)current_hartindex())
+			return SBI_EALREADY_STARTED;
+	}
 
 	sbi_memset(&compartments[id], 0, sizeof(compartments[id]));
 
@@ -211,9 +240,7 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 	}
 
 	ret = compartment_enter(&compartments[id]);
-
-	if (ret == SBI_OK)
-		__atomic_store_n(&compartments[id].hartid, -1, __ATOMIC_RELEASE);
+	yc_exited(id, (long)ret);
 
 	return ret;
 }
@@ -227,8 +254,12 @@ unsigned long sbi_yc_resume(unsigned long id, unsigned long timeout)
 	if (id >= YC_MAX_COMPARTMENTS || eid >= YC_MAX_PER_COMPARTMENT_ENTRIES)
 		return SBI_EINVAL;
 
-	/* Only allow resuming on the same core a compartment entered */
-	if (__atomic_load_n(&compartments[id].hartid, __ATOMIC_ACQUIRE) != current_hartindex())
+	/*
+	 * Only allow resuming on the same core a compartment entered, and only
+	 * a compartment a timeout suspended: a faulted one is not continued.
+	 */
+	if (__atomic_load_n(&compartments[id].hartid, __ATOMIC_ACQUIRE) != current_hartindex() ||
+	    yc_state[id] != YC_STATE_SUSPENDED)
 		return SBI_EALREADY_STARTED;
 
 	compartments[id].mstatus |= MSTATUS_MPP;
@@ -240,7 +271,6 @@ unsigned long sbi_yc_resume(unsigned long id, unsigned long timeout)
 	}
 
 	ret = compartment_enter(&compartments[id]);
-	if (ret == SBI_OK)
-		__atomic_store_n(&compartments[id].hartid, -1, __ATOMIC_RELEASE);
+	yc_exited(id, (long)ret);
 	return ret;
 }

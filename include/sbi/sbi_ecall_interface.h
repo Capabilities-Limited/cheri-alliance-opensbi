@@ -139,6 +139,13 @@
 #define SBI_EXT_YC_RESUME		0x3
 #define SBI_EXT_YC_DISABLE		0x4
 
+/*
+ * Flag in ENTER's a0, above the compartment id (bits 0-7) and entry id
+ * (bits 8-15): start afresh a compartment that the calling hart owns, suspended
+ * or faulted, discarding its state.
+ */
+#define SBI_EXT_YC_ENTER_RESET		(1UL << 16)
+
 enum sbi_fwft_feature_t {
 	SBI_FWFT_MISALIGNED_EXC_DELEG		= 0x0,
 	SBI_FWFT_LANDING_PAD			= 0x1,
