@@ -74,6 +74,10 @@ The return follows the standard **struct sbiret**:
 * **error** = **SBI_ERR_TIMEOUT** (`-12`) - the timeout fired; the compartment is
   suspended and may be resumed.
 * **error** = **SBI_ERR_FAILED** (`-1`) - the compartment took a fault.
+* **error** = **SBI_ERR_INVALID_PARAM** (`-3`) - the call was rejected before
+  the compartment ran: an invalid compartment or entry id, or a buffer that lies
+  outside the compartment's shared slot or whose capability bounds cannot be
+  set exactly to the requested range.
 * **error** = **SBI_ERR_ALREADY_STARTED** (`-7`) - the call was rejected before
   the compartment ran: an ENTER whose id is already owned by a hart (unless it
   is the calling hart and the reset flag is set), or a RESUME of a compartment
@@ -165,8 +169,11 @@ Execution Mechanism
 
 ### ENTER (sbi_yc_enter)
 
-1. Validate `id < 2` and `entry < 4`; otherwise return
-   **SBI_ERR_INVALID_PARAM**.
+1. Validate `id < 2` and `entry < 4`, and that each buffer `[pa, pa + size)`
+   lies inside the compartment's shared slot and can have exact capability
+   bounds: its length representable and its base
+   aligned as that length requires. Otherwise return
+   **SBI_ERR_INVALID_PARAM**, before claiming the id.
 2. Atomically claim the id: compare-exchange `hartid` from `-1` to the current
    hart index (acquire ordering). If the id is already owned, return
    **SBI_ERR_ALREADY_STARTED** without touching the record, unless the owner is
@@ -181,7 +188,8 @@ Execution Mechanism
    execute, and no capability permission, so that no valid capability crosses
    the buffers in either direction.
 6. Build the trap-vector capability, the sealed return sentry in `ra`, and the
-   two buffer capabilities from `buf`: the input `a0` narrowed to read-only and
+   two buffer capabilities from `buf`, bounded exactly to the requested ranges:
+   the input `a0` narrowed to read-only and
    the output `a1` narrowed to write-only.
 7. Zero the compartment's private data region and give it the region: `a2`
    holds a capability for the whole region (read, write and capabilities; no

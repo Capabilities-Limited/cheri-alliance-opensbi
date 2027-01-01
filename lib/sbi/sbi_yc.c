@@ -106,6 +106,34 @@ char __attribute__((weak)) compartment1_data[0];
  * its top, for a downward-growing stack.  The region's size is the bounds of
  * its symbol, which fw_compartment.S sets with .size.
  */
+/*
+ * Whether a buffer [pa, pa + size) can have exact capability bounds: its
+ * length must be representable, and its base aligned to the alignment that
+ * length requires.  Otherwise the bounds would round outwards, and the
+ * compartment could reach bytes next to the requested range.
+ */
+static bool yc_buffer_exact(unsigned long pa, unsigned long size)
+{
+	return __builtin_cheri_round_representable_length(size) == size &&
+	       (pa & ~__builtin_cheri_representable_alignment_mask(size)) == 0;
+}
+
+/*
+ * Whether a buffer [pa, pa + size) lies inside compartment id's shared
+ * buffer slot.  A buffer outside it would be derived as an untagged
+ * capability, which the compartment would fault on.
+ */
+static bool yc_buffer_in_slot(unsigned long id, unsigned long pa,
+			      unsigned long size)
+{
+	unsigned long base = id == 0 ? CONFIG_YC_BUFFER0_ADDRESS :
+					 CONFIG_YC_BUFFER1_ADDRESS;
+	unsigned long len = id == 0 ? CONFIG_YC_BUFFER0_SIZE :
+				      CONFIG_YC_BUFFER1_SIZE;
+
+	return size <= len && pa >= base && pa - base <= len - size;
+}
+
 static void yc_give_data_region(unsigned long id, char *region)
 {
 	unsigned long base = (unsigned long)region;
@@ -155,6 +183,15 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 	id &= 0xff;
 
 	if (id >= YC_MAX_COMPARTMENTS || eid >= YC_MAX_PER_COMPARTMENT_ENTRIES)
+		return SBI_EINVAL;
+
+	/*
+	 * Refuse, before claiming the id, a buffer outside the compartment's
+	 * slot or one that cannot be bounded exactly.
+	 */
+	if (!yc_buffer_in_slot(id, pa0, size0) ||
+	    !yc_buffer_in_slot(id, pa1, size1) ||
+	    !yc_buffer_exact(pa0, size0) || !yc_buffer_exact(pa1, size1))
 		return SBI_EINVAL;
 
 	if (!__atomic_compare_exchange_n(&compartments[id].hartid,
@@ -251,14 +288,14 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 	compartments[id].gprs[10] =
 		__builtin_cheri_address_set(compartments[id].buf, pa0);
 	compartments[id].gprs[10] =
-		__builtin_cheri_bounds_set(compartments[id].gprs[10], size0);
+		__builtin_cheri_bounds_set_exact(compartments[id].gprs[10], size0);
 	/* Read-only input buffer */
 	compartments[id].gprs[10] = __builtin_cheri_perms_and(
 		compartments[id].gprs[10], CHERI_PERM_R_DATA);
 	compartments[id].gprs[11] =
 		__builtin_cheri_address_set(compartments[id].buf, pa1);
 	compartments[id].gprs[11] =
-		__builtin_cheri_bounds_set(compartments[id].gprs[11], size1);
+		__builtin_cheri_bounds_set_exact(compartments[id].gprs[11], size1);
 	/* Write-only output buffer */
 	compartments[id].gprs[11] = __builtin_cheri_perms_and(
 		compartments[id].gprs[11], ~CHERI_PERM_READ);
