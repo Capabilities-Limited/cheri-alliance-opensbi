@@ -89,6 +89,12 @@ void sbi_timer_set_delta_upper(ulong delta_upper);
 /** Start timer event for current HART */
 void sbi_timer_event_start(u64 next_event);
 
+/** Start a timer event that M-mode takes itself, bypassing Sstc */
+void sbi_timer_mevent_start(u64 next_event);
+
+/** Cancel an event started with sbi_timer_mevent_start() */
+void sbi_timer_mevent_stop(void);
+
 /** Process timer event for current HART */
 void sbi_timer_process(void);
 

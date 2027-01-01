@@ -313,11 +313,13 @@ unsigned long sbi_yc_enter(unsigned long id, unsigned long timeout,
 #endif /* CONFIG_SBI_YC_SUPPORT_RVV */
 
 	if (timeout) {
-		sbi_timer_event_start(sbi_timer_value() + timeout);
+		sbi_timer_mevent_start(sbi_timer_value() + timeout);
 		compartments[id].mstatus |= MSTATUS_MPIE;
 	}
 
 	ret = compartment_enter(&compartments[id]);
+	if (timeout)
+		sbi_timer_mevent_stop();
 	yc_exited(id, (long)ret);
 
 	return ret;
@@ -344,11 +346,13 @@ unsigned long sbi_yc_resume(unsigned long id, unsigned long timeout)
 	compartments[id].mstatus &= ~(MSTATUS_MIE | MSTATUS_MPIE);
 
 	if (timeout) {
-		sbi_timer_event_start(sbi_timer_value() + timeout);
+		sbi_timer_mevent_start(sbi_timer_value() + timeout);
 		compartments[id].mstatus |= MSTATUS_MPIE;
 	}
 
 	ret = compartment_enter(&compartments[id]);
+	if (timeout)
+		sbi_timer_mevent_stop();
 	yc_exited(id, (long)ret);
 	return ret;
 }

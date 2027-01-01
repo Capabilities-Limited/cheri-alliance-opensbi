@@ -301,10 +301,13 @@ Keep a hart that is running a compartment out of cross-hart IPI operations (TLB
 and fence masks), or bound the compartment run time, if either matters for the
 platform.
 
-The timeout is armed with the OpenSBI timer event, which is the same mechanism
-that schedules the supervisor timer interrupt. It is not saved and restored
-around a compartment, so a supervisor timer deadline that was set across an ENTER
-is not preserved.
+The timeout is armed on the machine timer (`sbi_timer_mevent_start`), and the
+compartment's exit cancels it. On a hart with Sstc the supervisor's timer is
+`stimecmp`, which a compartment run leaves untouched; arming the timeout through
+`stimecmp` would not work, because its interrupt is delegated to S-mode and is
+never taken while the compartment runs in M-mode. On a hart without Sstc the
+machine timer also carries the supervisor's timer events, so a supervisor timer
+deadline that was set across an ENTER is not preserved.
 
 Configuration Options
 ---------------------
@@ -336,9 +339,9 @@ Current Limitations
   Interrupts).
 * A suspended or faulted compartment is reclaimed only by its owning hart, with
   ENTER's reset flag; STOP and DISABLE are not implemented.
-* The compartment timeout reuses the supervisor timer and is not restored on
-  exit, and an inter-processor interrupt ends a running compartment (see
-  Concurrency and Interrupts).
+* On a hart without Sstc the compartment timeout reuses the supervisor timer,
+  which is not restored on exit; and an inter-processor interrupt ends a running
+  compartment (see Concurrency and Interrupts).
 * Isolation covers architectural state: the integer registers, the FP and vector
   files, and `DDC` are cleared on exit, and the two compartments use disjoint
   buffers. It does not address microarchitectural side channels -- caches, the

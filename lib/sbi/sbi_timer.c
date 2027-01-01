@@ -147,6 +147,39 @@ void sbi_timer_event_start(u64 next_event)
 	csr_set(CSR_MIE, MIP_MTIP);
 }
 
+/*
+ * Arm the machine timer for an event that M-mode itself must take, such as a
+ * YC compartment's timeout.  With Sstc, sbi_timer_event_start() programs
+ * stimecmp, whose interrupt is delegated to S-mode and so never taken in
+ * M-mode; this programs the machine timer device instead, leaving the
+ * supervisor's stimecmp alone.  Without Sstc the two are the same timer.
+ */
+void sbi_timer_mevent_start(u64 next_event)
+{
+	if (!sbi_hart_has_extension(sbi_scratch_thishart_ptr(), SBI_HART_EXT_SSTC)) {
+		sbi_timer_event_start(next_event);
+		return;
+	}
+
+	if (timer_dev && timer_dev->timer_event_start)
+		timer_dev->timer_event_start(next_event);
+	csr_set(CSR_MIE, MIP_MTIP);
+}
+
+/*
+ * Cancel an event armed with sbi_timer_mevent_start().  Without Sstc the
+ * machine timer also carries the supervisor's events, so it is left armed.
+ */
+void sbi_timer_mevent_stop(void)
+{
+	if (!sbi_hart_has_extension(sbi_scratch_thishart_ptr(), SBI_HART_EXT_SSTC))
+		return;
+
+	if (timer_dev && timer_dev->timer_event_stop)
+		timer_dev->timer_event_stop();
+	csr_clear(CSR_MIE, MIP_MTIP);
+}
+
 void sbi_timer_process(void)
 {
 	csr_clear(CSR_MIE, MIP_MTIP);
