@@ -242,6 +242,48 @@ and calls `compartment_enter()` on the saved record, whose `mepc` points at the
 interrupted instruction; it rebuilds no capability. A clean return releases the
 id.
 
+Payload Interface
+-----------------
+
+A compartment payload is a flat binary, embedded at build time through
+**FW_COMPARTMENT0_PATH** or **FW_COMPARTMENT1_PATH**, and entered at its first
+byte, in M-mode and capability (purecap) mode. On every fresh ENTER it receives:
+
+* **PCC** - its image: executable and **read-only** (no write permission, no
+  ASR). Compartment 0's image is exactly its embedded binary; compartment 1's
+  is padded to a whole MiB.
+* **a0** - the input buffer: read-only, data only (a capability loaded through it
+  loses its tag), bounded exactly to the caller's range in the compartment's slot.
+* **a1** - the output buffer: write-only, data only (a capability stored through
+  it loses its tag), bounded exactly likewise.
+* **a2** - its private data region, at the region's base: read, write and
+  capabilities, no execute. The region's size is the capability's length
+  (**CONFIG_YC_DATA0_SIZE** or **CONFIG_YC_DATA1_SIZE**, 256 KiB by default).
+  ENTER zeroes the region.
+* **sp** - the same data-region capability at the region's top, for a
+  downward-growing stack.
+* **ra** - a sealed return sentry. The payload returns by jumping through it
+  (`jalr x0, 0(ra)`); ENTER then returns **SBI_SUCCESS**. The payload's `a0` at
+  that point is discarded.
+* every other integer register, the FP registers, **DDC** and the thread-ID
+  CSRs: zero.
+
+What a payload must do:
+
+* **Never write to its image.** A store to it faults, which ends the run with
+  **SBI_ERR_FAILED** and leaves the compartment faulted until the caller resets
+  it. Its stack, heap, `.data`, `.bss` and, in purecap code, its capability
+  table belong in the data region: a C payload needs start-up code that copies
+  `.data` from the image to the region through `a2` (the region is already
+  zeroed, which covers `.bss`) and builds its capability table there.
+* **Report its result through the output buffer.** `sbiret.value` is always `0`.
+* **Expect to be stopped at any instruction.** When the caller's timeout expires,
+  the run ends with **SBI_ERR_TIMEOUT**. A later RESUME continues from the same
+  instruction, with the registers and the data region as they were; an ENTER
+  with the reset flag starts the payload afresh, with a zeroed data region.
+* **Expect any trap to end the run as a fault**, including `ecall`, an illegal
+  instruction, and a CSR access that needs ASR.
+
 Isolation Argument
 ------------------
 
